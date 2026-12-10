@@ -64,6 +64,8 @@
   .sig-f{font-family:var(--display);font-size:13px;font-weight:600;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 14px;cursor:pointer;}
   .sig-f:hover{color:var(--text);border-color:var(--accent);} .sig-f.active{color:var(--text);border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent);}
   #sig-table th{cursor:pointer;user-select:none;white-space:nowrap;} #sig-table th:hover{color:var(--text);} #sig-table th .arr{color:var(--accent);margin-left:3px;}
+  .pead-fbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px;} .pead-fbar .sig-count{margin-left:6px;color:var(--muted);font-size:12px;font-family:var(--mono);}
+  .pead-f.selected.active{background:var(--gain-dim);border-color:var(--gain);color:var(--gain);box-shadow:none;} .pead-f.rejected.active{background:var(--loss-dim);border-color:var(--loss);color:var(--loss);box-shadow:none;} .pead-f.pending.active{background:rgba(242,184,75,.15);border-color:var(--warn);color:var(--warn);box-shadow:none;} .pead-f.all.active{background:rgba(124,140,248,.14);}
   #pead-table th.sortable{cursor:pointer;user-select:none;} #pead-table th.sortable:hover{color:var(--text);} #pead-table th .arr{color:var(--accent);margin-left:3px;}
   #sig-table td{vertical-align:top;} #sig-table .pill{white-space:nowrap;} .sig-count{font-size:11.5px;color:var(--muted);margin-left:auto;}
   .mini{font-size:10.5px;color:var(--muted);margin-top:2px;white-space:nowrap;}
@@ -479,7 +481,7 @@ const PEAD_X = {"fund":{"asOfLabel":"10 Dec 2026 (close)","source":"Screener pub
 let peadCharts=[];
 // Summary sort: click any header to sort, click again to flip; n/a always last. Default = result date, newest first.
 const PEAD_COLS=[['company','Company'],['result','Result date'],['days','Days since (trading / calendar)'],['first','First-day reaction'],['since','% since result'],['maxup','Max up (date)'],['volume','Volume check'],['circuit','Circuit check'],['status','Status']];
-let peadState={col:'result',dir:-1,sub:'result',co:null};
+let peadState={col:'result',dir:-1,sub:'result',co:null,status:'all'};  // status = Summary status filter: all | selected | rejected | pending
 const peadVal=(m,c)=>({company:(m.name||'').toLowerCase(),result:m.resultDate?m.resultDate+' '+(m.resultTime||'00:00'):null,days:m.tradingDays==null?null:m.tradingDays+(m.calendarDays||0)/1000,
   first:m.firstDay,since:m.sinceResult,maxup:m.maxUp,volume:m.upVolRatio,circuit:m.circuitHits==null?null:m.circuitHits+(m.circuitCheck==='ok'?0:100),status:m.status||null})[c];
 function peadSorted(M){const base=(a,b)=>{const x=peadVal(M[a],'result')||'',y=peadVal(M[b],'result')||'';return x===y?M[a].name.localeCompare(M[b].name):x>y?-1:1;};
@@ -493,14 +495,19 @@ function peadRender(){const w=document.getElementById('pead-root');if(!w||!PEAD.
   const tone=v=>v==null?'':v>0?'success':v<0?'danger':'';
   const keys=peadSorted(M), selK=keys.filter(k=>PEAD.selected.includes(k)), rejK=keys.filter(k=>PEAD.rejected.includes(k));
   const sortLbl=PEAD_COLS.find(c=>c[0]===peadState.col)[1];
+  // Status filter (Summary table): counts come from the PEAD data at render time; Pending shows only when there are pending stocks. Combines with the sort.
+  const stN={selected:PEAD.selected.length,rejected:PEAD.rejected.length,pending:(PEAD.pending||[]).length};
+  let pf=peadState.status||'all'; if(pf!=='all'&&!stN[pf])pf='all'; peadState.status=pf;
+  const shownK=pf==='all'?keys:keys.filter(k=>(M[k].status||'').toLowerCase()===pf);
   const nm=k=>`${esc(M[k].name)}<div class="cap" style="margin:0">${esc(M[k].tv||(/^\d+$/.test(k)?'BSE:'+k:'NSE:'+k))}</div>`;
   const rd=m=>`${fd(m.resultDate)}<div class="cap" style="margin:0">${esc(m.resultTime||'time n/a')}${m.afterMarket?' · after market':' · in market hours'}${m.reactDate&&m.reactDate!==m.resultDate?' · reaction '+fd(m.reactDate):''}</div>`;
   const vc=m=>m.volumeCheck==='n/a'?{html:'<span class="pill">n/a</span><div class="cap" style="margin:0">no session after the result yet</div>'}:({html:`<span class="pill ${m.volumeCheck==='ok'?'success':'danger'}">${m.volumeCheck==='ok'?'OK':'Low'}</span><div class="cap" style="margin:0">${m.upVolRatio==null?'no up days':m.upVolRatio.toFixed(2)+'× 50-day avg'} · ₹${m.upTurnoverCr==null?'n/a':m.upTurnoverCr} Cr/day</div>`});
   const cc=m=>m.circuitCheck==='n/a'?{html:'<span class="pill">n/a</span>'}:({html:`<span class="pill ${m.circuitCheck==='ok'?'success':'danger'}">${m.circuitCheck==='ok'?'OK':esc(m.circuitCheck)}</span><div class="cap" style="margin:0">band ~${m.band}% (inferred) · ${m.circuitHits} hit${m.circuitHits===1?'':'s'}</div>`});
-  const rows=keys.map(k=>{const m=M[k];return [k,{html:nm(k)},{html:rd(m)},`${m.tradingDays} / ${m.calendarDays}`,{text:sp(m.firstDay),tone:tone(m.firstDay)},{text:sp(m.sinceResult),tone:tone(m.sinceResult)},m.status==='Pending'?'n/a':m.maxUp==null||m.maxUp<=0?'none':`${sp(m.maxUp)} (${fd(m.maxUpDate)})`,vc(m),cc(m),{text:m.status,tone:m.status==='Selected'?'success':m.status==='Rejected'?'danger':'warning'}];});
+  const rows=shownK.map(k=>{const m=M[k];return [k,{html:nm(k)},{html:rd(m)},`${m.tradingDays} / ${m.calendarDays}`,{text:sp(m.firstDay),tone:tone(m.firstDay)},{text:sp(m.sinceResult),tone:tone(m.sinceResult)},m.status==='Pending'?'n/a':m.maxUp==null||m.maxUp<=0?'none':`${sp(m.maxUp)} (${fd(m.maxUpDate)})`,vc(m),cc(m),{text:m.status,tone:m.status==='Selected'?'success':m.status==='Rejected'?'danger':'warning'}];});
   const nSel=PEAD.selected.length,nRej=PEAD.rejected.length,pendL=PEAD.pending||[],pendK=keys.filter(k=>pendL.includes(k));
   const pend=pendK.map(k=>{const m=M[k];return `<li><b>${esc(m.name)}</b> (${esc(M[k].tv||k)}) · result ${fd(m.resultDate)}<ul>${m.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></li>`;}).join('');
   const rej=rejK.map(k=>{const m=M[k];return `<li><b>${esc(m.name)}</b> (${esc(M[k].tv||k)}) · result ${fd(m.resultDate)} · ${sp(m.sinceResult)} since result<ul>${m.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></li>`;}).join('');
+  const pfBar=`<div class="sig-bar pead-fbar" id="pead-status-filter" role="group" aria-label="Filter by status">${[['all','All',keys.length],['selected','Selected',stN.selected],['rejected','Rejected',stN.rejected],['pending','Pending',stN.pending]].filter(x=>x[0]==='all'||x[2]>0).map(([v,l,n])=>`<button type="button" class="sig-f pead-f ${v}${pf===v?' active':''}" data-pf="${v}" aria-pressed="${pf===v}">${l} (${n})</button>`).join('')}<span class="sig-count" id="pead-status-count">Showing ${shownK.length} of ${keys.length}</span></div>`;
   const kvt=(cols,rs)=>table(cols,rs);
   const card=(k,i)=>{const a=A[k],m=M[k],t=a.tech,q=a.quarters,y=a.annual,p=a.promoter;
     const ratios=[['Market cap',a.mcap],['Price',a.price],['P/E',a.pe],['Industry P/E',a.screen['Industry PE']],['PEG',a.screen['PEG Ratio']],['ROCE',a.roce],['ROE',a.roe],['Book value',a.book],['Dividend yield',a.divYield],['Debt / equity',a.screen['Debt to equity']],['Promoter holding',a.screen['Promoter holding']+'%'+' (chg '+a.screen['Change in promoter holding']+')'],['Pledged',a.screen['Pledged percentage']+'%']];
@@ -531,7 +538,7 @@ function peadRender(){const w=document.getElementById('pead-root');if(!w||!PEAD.
   const resHtml=`<section id="pead"><div class="section-head"><span class="idx">P</span><h2>PEAD Strategy</h2></div>`
    +`<p class="section-desc">Post-earnings drift for the ${PEAD.screen.count} companies in <a href="${esc(PEAD.screen.url)}" target="_blank" rel="noopener">${esc(PEAD.screen.name)}</a> (screen exported ${esc(PEAD.screen.exported||'')}). Prices as of ${esc(PEAD.asOfLabel)}. ${nSel} selected, ${nRej} rejected${pendK.length?`, ${pendK.length} pending (no session after the result yet; moves n/a)`:''}. Information only; not a buy/sell recommendation.</p>`
    +panel(`<p class="mv-rule"><b>Moves.</b> ${esc(PEAD.rules.moves)}</p><p class="mv-rule"><b>Volume check.</b> ${esc(PEAD.rules.volume)}</p><p class="mv-rule"><b>Circuit check.</b> ${esc(PEAD.rules.circuit)}</p><p class="mv-rule"><b>Trend.</b> ${esc(PEAD.rules.trend)}</p>`)
-   +`<div class="sub-sec"><h3>Summary</h3><p class="cap" id="pead-sort-cap">All ${keys.length} companies sorted by <b>${esc(sortLbl)}</b> (${peadState.dir<0?'descending':'ascending'}; n/a last). Click any column header to sort; click again to reverse. Default: result date, newest first. The rejection list and the selected-stock sections below follow the same order. Days since = trading sessions / calendar days from the result date.</p>${panel(`<table id="pead-table"><thead><tr>${PEAD_COLS.map(([c,l])=>`<th class="sortable" data-col="${c}" aria-sort="${peadState.col===c?(peadState.dir<0?'descending':'ascending'):'none'}" title="Click to sort">${esc(l)}${peadState.col===c?`<span class="arr">${peadState.dir<0?'▼':'▲'}</span>`:''}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr data-key="${esc(r[0])}">${r.slice(1).map(v=>`<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`)}</div>`
+   +`<div class="sub-sec"><h3>Summary</h3><p class="cap" id="pead-sort-cap">${pf==='all'?'All '+keys.length:shownK.length+' of '+keys.length} companies sorted by <b>${esc(sortLbl)}</b> (${peadState.dir<0?'descending':'ascending'}; n/a last). Click any column header to sort; click again to reverse. Default: result date, newest first. The rejection list and the selected-stock sections below follow the same order. Days since = trading sessions / calendar days from the result date.</p>${pfBar}${panel(`<table id="pead-table"><thead><tr>${PEAD_COLS.map(([c,l])=>`<th class="sortable" data-col="${c}" aria-sort="${peadState.col===c?(peadState.dir<0?'descending':'ascending'):'none'}" title="Click to sort">${esc(l)}${peadState.col===c?`<span class="arr">${peadState.dir<0?'▼':'▲'}</span>`:''}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr data-key="${esc(r[0])}">${r.slice(1).map(v=>`<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`)}</div>`
    +(pendK.length?`<div class="sub-sec"><h3>Pending — moves n/a (${pendK.length})</h3><div class="callout"><ul id="pead-pending">${pend}</ul></div></div>`:'')
    +`<div class="sub-sec"><h3>TradingView check</h3><div class="callout"><b>Lakshmi Mata pending for:</b> ${esc(PEAD.tvCheck.join(', '))}</div></div>`
    +`<div class="sub-sec"><h3>Selected stocks (${nSel})</h3><p class="cap">Full Screener.in details for each Selected stock (about, ratios, quarterly and annual results, promoter, trend, filings, pros and cons, peers) are on the Company Research tab. In the summary's sort order: ${selK.map(k=>esc(M[k].name)).join(', ')}.</p></div>`
@@ -572,6 +579,7 @@ function peadRender(){const w=document.getElementById('pead-root');if(!w||!PEAD.
     if(location.hash!=='#'+b.dataset.hash) history.replaceState(null,'','#'+b.dataset.hash);}));
   w.querySelectorAll('#pead-research .co-btn').forEach(b=>b.addEventListener('click',()=>{peadState.co=b.dataset.co;const y=window.scrollY;peadRender();window.scrollTo(0,y);}));
   peadCharts.forEach(c=>c.destroy());peadCharts=[];
+  w.querySelectorAll('.pead-f').forEach(b=>b.addEventListener('click',()=>{const y=window.scrollY;peadState.status=b.dataset.pf;peadRender();window.scrollTo(0,y);}));
   w.querySelectorAll('#pead-table th[data-col]').forEach(th=>th.addEventListener('click',()=>{const c=th.dataset.col,y=window.scrollY;
     peadState.dir=peadState.col===c?-peadState.dir:-1;peadState.col=c;peadRender();window.scrollTo(0,y);}));
   if(typeof Chart!=='undefined') selK.forEach((k,i)=>{const s=A[k].series,el=document.getElementById('pead-ch-'+i);if(!s||!el)return;
@@ -744,6 +752,6 @@ else if(_wl.has(_h.slice(1))||/^#co-/.test(_h)){
   window.tableSort={sortBy,parse,mark,reset};
 })();
 </script>
-<footer class="pub-foot">Updated 10 Dec 2026, 5:57 PM IST. For information only, not investment advice.</footer>
+<footer class="pub-foot">Updated 10 Dec 2026, 7:12 PM IST. For information only, not investment advice.</footer>
 </body>
 </html>
