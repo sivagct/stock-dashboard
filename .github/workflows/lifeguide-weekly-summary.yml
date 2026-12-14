@@ -1,0 +1,43 @@
+name: LifeGuide weekly summary email
+
+# Saturday 03:30 UTC = 9:00 AM IST. Wakes the sleeping Render app, then asks LifeGuide to send each account's weekly
+# summary. LifeGuide sends the emails itself and never sends twice in the same ISO week, so a retry is safe.
+on:
+  schedule:
+    - cron: '30 3 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lifeguide-weekly-summary
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wake life-guide.in
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 90 https://life-guide.in/api/health || true)
+            echo "wake attempt $i: HTTP ${code:-none}"
+            [ "$code" = "200" ] && break
+            sleep 20
+          done
+      - name: Send weekly summaries
+        env:
+          WEEKLY_TOKEN: ${{ secrets.LIFEGUIDE_WEEKLY_TOKEN }}
+        run: |
+          if [ -z "$WEEKLY_TOKEN" ]; then echo "LIFEGUIDE_WEEKLY_TOKEN secret is not set"; exit 1; fi
+          for i in 1 2 3; do
+            code=$(curl -sS -o resp.json -w '%{http_code}' --max-time 300 -X POST \
+              -H "Authorization: Bearer $WEEKLY_TOKEN" -H "Content-Type: application/json" -d '{}' \
+              https://life-guide.in/api/cron/weekly-summary || true)
+            echo "attempt $i: HTTP ${code:-none}"; cat resp.json 2>/dev/null; echo
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          exit 1
